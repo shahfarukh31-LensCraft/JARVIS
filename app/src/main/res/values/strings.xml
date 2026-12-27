@@ -1,0 +1,27 @@
+<resources>
+    <string name="app_name">Jarvis</string>
+    <string name="brand_hud">J.A.R.V.I.S.</string>
+    <string name="brand_tagline">Personal AI Interface • Galaxy S23</string>
+    <string name="auth_title">Initialize Core</string>
+    <string name="auth_subtitle">Sign in with Google to sync your memory, preferences, and voice modules securely. Zero API keys are stored on this device.</string>
+    <string name="sign_in_google">Sign in with Google</string>
+    <string name="nav_hud">HUD</string>
+    <string name="nav_memory">Memory</string>
+    <string name="nav_modules">Modules</string>
+    <string name="nav_system">System</string>
+    <string name="wake_word_label">Wake Word: JARVIS</string>
+    <string name="listening_now">Listening…</string>
+    <string name="thinking_now">Processing…</string>
+    <string name="speaking_now">Speaking…</string>
+    <string name="standby_now">Standby</string>
+    <string name="command_hint">Speak or type a command (English / हिंदी)…</string>
+    <string name="send_command">Send command</string>
+    <string name="tap_reactor_cd">Activate JARVIS Arc Reactor voice input</string>
+    <string name="service_channel_name">JARVIS Background Assistant</string>
+    <string name="service_channel_desc">Keeps JARVIS wake word detection active when permitted by Android.</string>
+    <string name="service_notification_title">JARVIS Core Online</string>
+    <string name="service_notification_body">Listening for wake word "JARVIS" (English / हिंदी)</string>
+    <string name="service_action_stop">Stop</string>
+    <string name="service_action_open">Open HUD</string>
+    <string name="setup_guide_title">Setup &amp; S23 Architecture Guide</string>
+</resources>

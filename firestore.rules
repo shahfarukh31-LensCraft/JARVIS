@@ -1,0 +1,148 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Hardened Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // --- Validation Blueprints ---
+    function isValidMessage(data, userId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             data.userId == request.auth.uid &&
+             data.role in ['user', 'model'] &&
+             data.content is string &&
+             data.content.size() >= 1 &&
+             data.content.size() <= 12000 &&
+             data.languageCode is string &&
+             data.languageCode.size() >= 2 &&
+             data.languageCode.size() <= 16 &&
+             (!('handledByModule' in data) || (data.handledByModule is string && data.handledByModule.size() <= 64)) &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    function isValidPreferences(data, userId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             data.userId == request.auth.uid &&
+             data.preferredName is string &&
+             data.preferredName.size() >= 1 &&
+             data.preferredName.size() <= 40 &&
+             data.languageMode in ['AUTO', 'ENGLISH', 'HINDI'] &&
+             data.wakeWordEnabled is bool &&
+             data.backgroundServiceEnabled is bool &&
+             data.lockScreenEnabled is bool &&
+             data.autoSpeakResponses is bool &&
+             data.speechRate is number &&
+             data.speechRate >= 0.5 &&
+             data.speechRate <= 2.0 &&
+             data.speechPitch is number &&
+             data.speechPitch >= 0.5 &&
+             data.speechPitch <= 2.0 &&
+             (!('selectedVoiceName' in data) || (data.selectedVoiceName is string && data.selectedVoiceName.size() <= 160)) &&
+             data.enabledModules is list &&
+             data.enabledModules.size() <= 20 &&
+             (data.enabledModules.size() == 0 || data.enabledModules[0] is string) &&
+             (!('customInstructions' in data) || (data.customInstructions is string && data.customInstructions.size() <= 1000)) &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    // --- User-Scoped Conversation History ---
+    match /users/{userId}/messages/{messageId} {
+      allow get: if isOwner(userId) && isValidId(messageId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(messageId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'role', 'content', 'languageCode', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'role', 'content', 'languageCode', 'handledByModule', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidMessage(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(messageId) &&
+                       isValidMessage(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'content', 'handledByModule', 'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(messageId);
+    }
+
+    // --- User-Scoped JARVIS Preferences ---
+    match /users/{userId}/preferences/{prefId} {
+      allow get: if isOwner(userId) && isValidId(prefId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(prefId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'preferredName', 'languageMode',
+                         'wakeWordEnabled', 'backgroundServiceEnabled',
+                         'lockScreenEnabled', 'autoSpeakResponses',
+                         'speechRate', 'speechPitch', 'enabledModules',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'preferredName', 'languageMode',
+                         'wakeWordEnabled', 'backgroundServiceEnabled',
+                         'lockScreenEnabled', 'autoSpeakResponses',
+                         'speechRate', 'speechPitch', 'selectedVoiceName',
+                         'enabledModules', 'customInstructions',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidPreferences(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(prefId) &&
+                       isValidPreferences(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'preferredName', 'languageMode',
+                         'wakeWordEnabled', 'backgroundServiceEnabled',
+                         'lockScreenEnabled', 'autoSpeakResponses',
+                         'speechRate', 'speechPitch', 'selectedVoiceName',
+                         'enabledModules', 'customInstructions',
+                         'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(prefId);
+    }
+  }
+}

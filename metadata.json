@@ -1,0 +1,6 @@
+{
+  "name": "Jarvis",
+  "description": "Iron Man-inspired Android AI assistant for Galaxy S23 featuring custom wake word listening, Hindi and English speech recognition, Gemini AI conversations, app launching, phone settings control, and synced memory.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
