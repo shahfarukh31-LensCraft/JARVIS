@@ -9,6 +9,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.provider.Settings
+import android.widget.Toast
 import android.os.IBinder
 import android.util.Log
 import androidx.core.app.NotificationCompat
@@ -16,6 +21,12 @@ import com.example.MainActivity
 import com.example.R
 import com.example.data.LanguageMode
 import com.example.voice.JarvisVoiceEngine
+import org.json.JSONObject
+import org.vosk.Model
+import org.vosk.Recognizer
+import org.vosk.android.RecognitionListener
+import org.vosk.android.SpeechService
+import org.vosk.android.StorageService
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -52,13 +63,93 @@ object JarvisServiceBridge {
 
 class JarvisForegroundService : Service() {
 
-    private var voiceEngine: JarvisVoiceEngine? = null
+    private var model: Model? = null
+    private var modelLoading = false
+    private var speechService: SpeechService? = null
+    private var pausedUntil = 0L
+    private var destroyed = false
+    private val handler = Handler(Looper.getMainLooper())
+
+    // Mic khaali ho to suno, Jarvis bol/sun raha ho to mic chhod do.
+    private val micWatcher = object : Runnable {
+        override fun run() {
+            if (JarvisVoiceEngine.isMicBusy()) {
+                stopWakeListening()
+            } else if (speechService == null && SystemClock.elapsedRealtime() >= pausedUntil) {
+                startWakeListening()
+            }
+            handler.postDelayed(this, 700L)
+        }
+    }
+
+    private val wakeListener = object : RecognitionListener {
+        override fun onPartialResult(hypothesis: String?) = Unit
+
+        override fun onResult(hypothesis: String?) {
+            val text = try {
+                JSONObject(hypothesis.orEmpty()).optString("text")
+            } catch (_: Exception) {
+                ""
+            }
+            if ("jarvis" in text && speechService != null) {
+                stopWakeListening()
+                pausedUntil = SystemClock.elapsedRealtime() + 6000L
+                handleWakeWord("")
+            }
+        }
+
+        override fun onFinalResult(hypothesis: String?) = Unit
+
+        override fun onError(exception: Exception?) {
+            Log.w(TAG, "Wake word error", exception)
+            stopWakeListening()
+            pausedUntil = SystemClock.elapsedRealtime() + 3000L
+        }
+
+        override fun onTimeout() = Unit
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
+        JarvisVoiceEngine.onMicNeeded = { stopWakeListening() }
+    }
+
+    private fun loadModel() {
+        if (model != null || modelLoading) return
+        modelLoading = true
+        StorageService.unpack(
+            this, "model-en-us", "model",
+            { loaded ->
+                modelLoading = false
+                if (destroyed) loaded.close() else model = loaded
+            },
+            { error ->
+                modelLoading = false
+                Log.e(TAG, "Wake word model load failed", error)
+                Toast.makeText(this, "Wake word model load nahi hua", Toast.LENGTH_LONG).show()
+            }
+        )
+    }
+
+    private fun startWakeListening() {
+        val loaded = model ?: return
+        try {
+            val recognizer = Recognizer(loaded, 16000f, "[\"jarvis\", \"hey jarvis\", \"[unk]\"]")
+            speechService = SpeechService(recognizer, 16000f).also { it.startListening(wakeListener) }
+        } catch (e: Exception) {
+            Log.e(TAG, "Could not start wake word", e)
+            pausedUntil = SystemClock.elapsedRealtime() + 3000L
+        }
+    }
+
+    private fun stopWakeListening() {
+        val running = speechService ?: return
+        speechService = null
+        running.stop()
+        running.shutdown()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -84,33 +175,10 @@ class JarvisForegroundService : Service() {
             return START_NOT_STICKY
         }
 
-        val langName = intent?.getStringExtra(EXTRA_LANGUAGE_MODE)
-        val langMode = LanguageMode.fromRaw(langName)
-
         JarvisServiceBridge.setRunning(true)
-
-        if (voiceEngine == null) {
-            voiceEngine = JarvisVoiceEngine(
-                context = applicationContext,
-                onWakeDetected = { trailingCommand ->
-                    handleWakeWord(trailingCommand)
-                },
-                onCommandResult = { cmd ->
-                    handleWakeWord(cmd)
-                },
-                onError = { err ->
-                    Log.w(TAG, "Background voice warning: $err")
-                },
-                onSpeakingStateChanged = { }
-            )
-        }
-        voiceEngine?.updateVoicePreferences(
-            languageMode = langMode,
-            rate = 1.0f,
-            pitch = 0.95f,
-            voiceName = null
-        )
-        voiceEngine?.setContinuousWakeEnabled(true)
+        loadModel()
+        handler.removeCallbacks(micWatcher)
+        handler.post(micWatcher)
 
         return START_STICKY
     }
@@ -123,6 +191,11 @@ class JarvisForegroundService : Service() {
             if (trailingCommand.isNotBlank()) {
                 putExtra(EXTRA_WAKE_COMMAND, trailingCommand)
             }
+        }
+        // Doosre app ke upar se khulne ke liye "Appear on top" chahiye.
+        if (!Settings.canDrawOverlays(this)) {
+            val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            manager.notify(NOTIFICATION_ID, buildWakeAlertNotification(trailingCommand))
         }
         try {
             startActivity(launchIntent)
@@ -199,8 +272,12 @@ class JarvisForegroundService : Service() {
     }
 
     override fun onDestroy() {
-        voiceEngine?.release()
-        voiceEngine = null
+        destroyed = true
+        handler.removeCallbacks(micWatcher)
+        stopWakeListening()
+        model?.close()
+        model = null
+        JarvisVoiceEngine.onMicNeeded = null
         JarvisServiceBridge.setRunning(false)
         super.onDestroy()
     }
@@ -232,3 +309,4 @@ class JarvisForegroundService : Service() {
         }
     }
 }
+
