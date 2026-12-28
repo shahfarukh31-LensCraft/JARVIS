@@ -171,9 +171,26 @@ class JarvisVoiceEngine(
         mainHandler.post {
             stopSpeaking()
             isAwaitingDirectCommand = true
+            // Doosre (background) engine ka mic roko, warna dono takrate hain.
+            engines.filter { it !== this }.forEach { it.pauseForOtherEngine() }
             startListeningInternal(directCommand = true)
         }
     }
+
+    private fun pauseForOtherEngine() {
+        mainHandler.removeCallbacksAndMessages(null)
+        isAwaitingDirectCommand = false
+        _isListening.value = false
+        try {
+            speechRecognizer?.destroy()
+        } catch (_: Exception) {
+        }
+        speechRecognizer = null
+        if (continuousWakeMode) scheduleRestartListening(1500L)
+    }
+
+    private fun otherEngineBusy(): Boolean =
+        engines.any { it !== this && (it.isAwaitingDirectCommand || it.isCurrentlySpeaking) }
 
     fun stopListening() {
         mainHandler.post {
@@ -213,6 +230,10 @@ class JarvisVoiceEngine(
     private fun startListeningInternal(directCommand: Boolean) {
         mainHandler.post {
             if (isReleased || isCurrentlySpeaking) return@post
+            if (!directCommand && otherEngineBusy()) {
+                scheduleRestartListening(1000L)
+                return@post
+            }
             // Har baar naya recognizer, taaki purana session error 5 na de.
             mainHandler.removeCallbacksAndMessages(null)
             try {
@@ -258,6 +279,15 @@ class JarvisVoiceEngine(
         }
     }
 
+    init {
+        engines.add(this)
+    }
+
+    companion object {
+        // App aur background service ke engines, taaki mic ek hi use kare.
+        private val engines = java.util.concurrent.CopyOnWriteArrayList<JarvisVoiceEngine>()
+    }
+
     private val recognitionListener = object : RecognitionListener {
         override fun onReadyForSpeech(params: Bundle?) {
             _isListening.value = true
@@ -284,10 +314,11 @@ class JarvisVoiceEngine(
             when (error) {
                 SpeechRecognizer.ERROR_NO_MATCH,
                 SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> {
-                    if (continuousWakeMode) {
-                        scheduleRestartListening(450L)
-                    } else if (wasDirect) {
+                    if (wasDirect) {
                         onError("No speech detected. Tap the Arc Reactor to try again.")
+                    }
+                    if (continuousWakeMode) {
+                        scheduleRestartListening(if (wasDirect) 1500L else 450L)
                     }
                 }
                 SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> {
@@ -430,6 +461,7 @@ class JarvisVoiceEngine(
 
     fun release() {
         isReleased = true
+        engines.remove(this)
         continuousWakeMode = false
         mainHandler.removeCallbacksAndMessages(null)
         mainHandler.post {
@@ -448,3 +480,4 @@ class JarvisVoiceEngine(
         }
     }
 }
+
