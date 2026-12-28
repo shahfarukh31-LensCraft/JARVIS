@@ -9,6 +9,14 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.os.Bundle
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import com.example.JarvisAccessibilityService
+import com.example.JarvisCommands
+import java.util.Locale
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -68,12 +76,18 @@ class JarvisForegroundService : Service() {
     private var speechService: SpeechService? = null
     private var pausedUntil = 0L
     private var destroyed = false
+    private var busy = false // Jarvis bol ya sun raha hai
+    private var listenAfterSpeech = false
+    private var tts: TextToSpeech? = null
+    private var commandRecognizer: SpeechRecognizer? = null
+    private var languageMode = LanguageMode.AUTO
+    private val busyTimeout = Runnable { finishCommand() }
     private val handler = Handler(Looper.getMainLooper())
 
     // Mic khaali ho to suno, Jarvis bol/sun raha ho to mic chhod do.
     private val micWatcher = object : Runnable {
         override fun run() {
-            if (JarvisVoiceEngine.isMicBusy()) {
+            if (busy || JarvisVoiceEngine.isMicBusy()) {
                 stopWakeListening()
             } else if (speechService == null && SystemClock.elapsedRealtime() >= pausedUntil) {
                 startWakeListening()
@@ -94,7 +108,7 @@ class JarvisForegroundService : Service() {
             if ("jarvis" in text && speechService != null) {
                 stopWakeListening()
                 pausedUntil = SystemClock.elapsedRealtime() + 6000L
-                handleWakeWord("")
+                startBackgroundCommand()
             }
         }
 
@@ -115,6 +129,93 @@ class JarvisForegroundService : Service() {
         super.onCreate()
         createNotificationChannel()
         JarvisVoiceEngine.onMicNeeded = { stopWakeListening() }
+        tts = TextToSpeech(this) { status ->
+            if (status == TextToSpeech.SUCCESS) tts?.language = Locale.forLanguageTag("hi-IN")
+        }.apply {
+            setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(utteranceId: String?) = Unit
+                override fun onDone(utteranceId: String?) { handler.post { afterSpeech() } }
+                @Deprecated("Deprecated in Java")
+                override fun onError(utteranceId: String?) { handler.post { afterSpeech() } }
+            })
+        }
+    }
+
+    // App khole bina: "बोलिए सर" bolo, phir command suno
+    private fun startBackgroundCommand() {
+        if (JarvisAccessibilityService.instance == null) {
+            handleWakeWord("")
+            return
+        }
+        busy = true
+        speak("बोलिए सर", listenNext = true)
+    }
+
+    private fun speak(text: String, listenNext: Boolean) {
+        listenAfterSpeech = listenNext
+        handler.removeCallbacks(busyTimeout)
+        handler.postDelayed(busyTimeout, 15000L)
+        val result = tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "jarvis_bg")
+        if (result != TextToSpeech.SUCCESS) afterSpeech()
+    }
+
+    private fun afterSpeech() {
+        if (!busy || destroyed) return
+        if (listenAfterSpeech) listenForCommand() else finishCommand()
+    }
+
+    private fun listenForCommand() {
+        commandRecognizer?.destroy()
+        val recognizer = SpeechRecognizer.createSpeechRecognizer(this)
+        commandRecognizer = recognizer
+        recognizer.setRecognitionListener(object : android.speech.RecognitionListener {
+            override fun onResults(results: Bundle?) {
+                val heard = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    ?.firstOrNull().orEmpty().trim()
+                if (heard.isBlank()) finishCommand() else runCommand(heard)
+            }
+            override fun onError(error: Int) = finishCommand()
+            override fun onReadyForSpeech(params: Bundle?) = Unit
+            override fun onBeginningOfSpeech() = Unit
+            override fun onRmsChanged(rmsdB: Float) = Unit
+            override fun onBufferReceived(buffer: ByteArray?) = Unit
+            override fun onEndOfSpeech() = Unit
+            override fun onPartialResults(partialResults: Bundle?) = Unit
+            override fun onEvent(eventType: Int, params: Bundle?) = Unit
+        })
+        val tag = if (languageMode == LanguageMode.HINDI) "hi-IN" else "en-IN"
+        recognizer.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, tag)
+        })
+    }
+
+    private fun runCommand(command: String) {
+        var reply: String? = null
+        val handled = try {
+            JarvisCommands.handle(command) { reply = it }
+        } catch (e: Exception) {
+            Log.w(TAG, "Background command failed", e)
+            reply = "ये कमांड नहीं चला"
+            true
+        }
+        if (!handled) {
+            // Sawaal Gemini ke liye hai, tabhi app kholo
+            finishCommand()
+            handleWakeWord(command)
+            return
+        }
+        val answer = reply
+        if (answer == null) finishCommand()
+        else speak(answer, listenNext = answer.endsWith("Haan ya na"))
+    }
+
+    private fun finishCommand() {
+        handler.removeCallbacks(busyTimeout)
+        commandRecognizer?.destroy()
+        commandRecognizer = null
+        busy = false
+        pausedUntil = SystemClock.elapsedRealtime() + 1000L
     }
 
     private fun loadModel() {
@@ -156,6 +257,10 @@ class JarvisForegroundService : Service() {
         if (intent?.action == ACTION_STOP) {
             stopSelf()
             return START_NOT_STICKY
+        }
+
+        intent?.getStringExtra(EXTRA_LANGUAGE_MODE)?.let { name ->
+            languageMode = LanguageMode.values().firstOrNull { it.name == name } ?: LanguageMode.AUTO
         }
 
         val notification = buildNotification()
@@ -275,6 +380,9 @@ class JarvisForegroundService : Service() {
         destroyed = true
         handler.removeCallbacks(micWatcher)
         stopWakeListening()
+        finishCommand()
+        tts?.shutdown()
+        tts = null
         model?.close()
         model = null
         JarvisVoiceEngine.onMicNeeded = null
