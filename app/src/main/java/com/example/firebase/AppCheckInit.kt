@@ -36,7 +36,25 @@ fun configureAppCheck(context: Context, intent: Intent?) {
                     .commit()
                 Log.d(TAG, "App Check debug secret configured successfully.")
             } else {
-                Log.w(TAG, "No debug token found in Intent extra.")
+                // Token phone par hi banta/rehta hai; copy karke Firebase mein register karo.
+                val prefs = context.getSharedPreferences(
+                    "$DEBUG_STORE_PREFIX${FirebaseApp.getInstance().persistenceKey}",
+                    Context.MODE_PRIVATE
+                )
+                val token = prefs.getString(DEBUG_SECRET_KEY, null)
+                    ?: java.util.UUID.randomUUID().toString().also {
+                        prefs.edit().putString(DEBUG_SECRET_KEY, it).commit()
+                    }
+                android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE)
+                        as android.content.ClipboardManager
+                    clipboard.setPrimaryClip(
+                        android.content.ClipData.newPlainText("App Check token", token)
+                    )
+                    android.widget.Toast.makeText(
+                        context, "App Check token copy ho gaya", android.widget.Toast.LENGTH_LONG
+                    ).show()
+                }, 2000L)
             }
 
             FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
