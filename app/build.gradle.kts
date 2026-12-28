@@ -1,4 +1,6 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
+import java.net.URI
+import java.util.zip.ZipInputStream
 
 plugins {
   alias(libs.plugins.android.application)
@@ -82,7 +84,26 @@ googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.W
 
 // Some unused dependencies are commented out below instead of being removed.
 // This makes it easy to add them back in the future if needed.
+// Offline "Jarvis" wake word: chhota English model build ke waqt download hota hai.
+val voskModelDir = file("src/main/assets/model-en-us")
+if (!File(voskModelDir, "uuid").exists()) {
+  val url = "https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip"
+  ZipInputStream(URI(url).toURL().openStream()).use { zip ->
+    while (true) {
+      val entry = zip.nextEntry ?: break
+      val name = entry.name.substringAfter('/')
+      if (entry.isDirectory || name.isEmpty()) continue
+      val out = File(voskModelDir, name)
+      out.parentFile.mkdirs()
+      out.outputStream().use { zip.copyTo(it) }
+    }
+  }
+  File(voskModelDir, "uuid").writeText("vosk-small-en-us-0.15")
+}
+
 dependencies {
+  implementation("com.alphacephei:vosk-android:0.3.47@aar")
+  implementation("net.java.dev.jna:jna:5.13.0@aar")
   implementation(platform(libs.androidx.compose.bom))
   implementation(platform(libs.firebase.bom))
   // implementation(libs.accompanist.permissions)
