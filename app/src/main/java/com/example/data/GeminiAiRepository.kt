@@ -58,7 +58,7 @@ class GeminiAiRepository {
             $langDirective
             Keep spoken responses concise (1 to 3 crisp sentences by default) unless the user asks for detailed steps, code, or a thorough explanation.
             Never use markdown asterisks, bullet symbols, or code fences in normal conversational answers because your response may be read aloud via Android TextToSpeech.
-            Be honest about Android capabilities: if the user asks to perform an action requiring manual Android permission or a restricted system API, explain briefly how to trigger it inside the System tab.
+            Be honest about Android capabilities: phone actions such as calls, lock, apps and volume are handled by the app itself before reaching you. If such a request reaches you, say the command was not understood and ask the user to repeat it in short form, for example: call Ali, lock phone, volume up.
             Live device context: $deviceSummary$customNote
             """.trimIndent()
         )
@@ -157,4 +157,5 @@ class GeminiAiRepository {
         }
     }
 }
+
 
