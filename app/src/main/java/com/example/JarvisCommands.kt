@@ -10,6 +10,8 @@ import android.provider.ContactsContract.CommonDataKinds.Phone
 
 object JarvisCommands {
     private var pendingNumber: String? = null
+    private var pendingAction: String? = null
+    private val yes = listOf("haan", "ha", "han", "haa", "yes", "हाँ", "हां")
 
     fun handle(raw: String, say: (String) -> Unit): Boolean {
         val s = JarvisAccessibilityService.instance
@@ -17,9 +19,17 @@ object JarvisCommands {
         val t = raw.lowercase().trim()
         val locked = s.getSystemService(KeyguardManager::class.java).isKeyguardLocked
 
+        var confirmed = false
+        pendingAction?.let { action ->
+            pendingAction = null
+            if (t.trimEnd('.', '!', '।') !in yes) { say("Cancel kar diya"); return true }
+            confirmed = true
+            return run(s, action, say, confirmed)
+        }
+
         pendingNumber?.let { num ->
             pendingNumber = null
-            if (t in listOf("haan", "ha", "yes", "हाँ", "हां")) {
+            if (t.trimEnd('.', '!', '।') in yes) {
                 s.startActivity(Intent(Intent.ACTION_CALL, Uri.fromParts("tel", num, null))
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 return true
@@ -28,7 +38,20 @@ object JarvisCommands {
             return true
         }
 
+        return run(s, raw, say, confirmed)
+    }
+
+    private fun run(s: JarvisAccessibilityService, raw: String, say: (String) -> Unit, confirmed: Boolean): Boolean {
+        val t = raw.lowercase().trim()
+        val locked = s.getSystemService(KeyguardManager::class.java).isKeyguardLocked
         val group = group(t)
+        if (!confirmed && (group == "lock" || group == "apps") && prefs(s).getBoolean("confirm", true)) {
+            if (prefs(s).getBoolean("on_$group", true)) {
+                pendingAction = raw
+                say("Kar doon? Haan ya na")
+                return true
+            }
+        }
         if (group != null && !prefs(s).getBoolean("on_$group", true)) {
             say("Ye feature System tab mein band hai")
             return true
@@ -63,7 +86,9 @@ object JarvisCommands {
     private fun callName(t: String): String? {
         val text = t.trim().trimEnd('.', '?', '!', '।').trim()
         val first = Regex("^(?:call|कॉल)\\s+(.+)$").find(text)
-        val last = Regex("^(.+?)\\s+(?:ko|को)\\s+(?:call|phone|कॉल|फोन|फ़ोन)(?:\\s+(?:karo|kro|lagao|करो|करें|लगाओ|लगाएं))?$").find(text)
+        val last = Regex("^(.+?)\\s+(?:ko|को)\\s+(?:call|phone|कॉल|काल|फोन|फ़ोन)" +
+            "(?:\\s+(?:karo|kro|kar|lagao|laga|lagaiye|kijiye|करो|करें|कर|लगाओ|लगाएं|लगा|लगाइए|कीजिए))?" +
+            "(?:\\s+(?:do|dena|दो|देना|दीजिए))?$").find(text)
         return (last ?: first)?.groupValues?.get(1)?.trim()
     }
 
@@ -135,10 +160,38 @@ object JarvisCommands {
         }
     }
 
+    // "शाहरुख" aur "Shahrukh" dono -> "srk"
+    private fun sound(text: String): String {
+        val hindi = "कखगघङचछजझञटठडढणतथदधनपफबभमयरलवशषसहंँ"
+        val latin = "k k g g n c c j j n t t d d n t t d d n p f b b m y r l v s s s h n n".split(" ")
+        val out = StringBuilder()
+        for (ch in text.lowercase()) {
+            val i = hindi.indexOf(ch)
+            val x = if (i >= 0) latin[i] else ch.toString()
+            for (l in x) {
+                val m = if (l == 'w') 'v' else if (l == 'q') 'k' else l
+                if (m in 'a'..'z' && m !in "aeiouh" && out.lastOrNull() != m) out.append(m)
+            }
+        }
+        return out.toString()
+    }
+
     private fun prefs(c: Context) = c.getSharedPreferences("jarvis", Context.MODE_PRIVATE)
 
     private fun call(c: Context, name: String, say: (String) -> Unit) {
         if (name.isEmpty()) return say("Kisko call karu?")
+        // Pehle seedha naam, na mile to aawaz (vyanjan) se milaan
+        val wanted = sound(name)
+        var bySound: Pair<String, String>? = null
+        if (wanted.length >= 2) c.contentResolver.query(
+            Phone.CONTENT_URI, arrayOf(Phone.DISPLAY_NAME, Phone.NUMBER), null, null, null
+        )?.use {
+            while (bySound == null && it.moveToNext()) {
+                val n = it.getString(0) ?: continue
+                val num = it.getString(1) ?: continue
+                if (n.split(" ").any { w -> sound(w) == wanted } || sound(n) == wanted) bySound = n to num
+            }
+        }
         c.contentResolver.query(
             Phone.CONTENT_URI, arrayOf(Phone.DISPLAY_NAME, Phone.NUMBER),
             "${Phone.DISPLAY_NAME} LIKE ?", arrayOf("%$name%"), null
@@ -148,6 +201,10 @@ object JarvisCommands {
                 val last = pendingNumber!!.takeLast(4)
                 return say("${it.getString(0)}, number ke aakhri ank $last. Call karu? Haan ya na")
             }
+        }
+        bySound?.let { (n, num) ->
+            pendingNumber = num
+            return say("$n, number ke aakhri ank ${num.takeLast(4)}. Call karu? Haan ya na")
         }
         say("Contact nahi mila")
     }
