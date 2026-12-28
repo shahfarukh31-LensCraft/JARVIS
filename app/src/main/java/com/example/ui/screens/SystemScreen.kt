@@ -186,7 +186,7 @@ fun SystemScreen(
                     )
                     Spacer(modifier = Modifier.width(10.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("S23 Battery Optimization", style = MaterialTheme.typography.bodyLarge)
+                        Text("S23 Battery Optimization", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
                         Text(
                             "Set JARVIS to Unrestricted so One UI does not kill background listening.",
                             style = MaterialTheme.typography.labelSmall,
@@ -209,6 +209,8 @@ fun SystemScreen(
                     }
                 }
             }
+
+            VoiceActionsCard()
 
             // Wake Word, Background & Lock Screen
             HudPanelCard {
@@ -451,7 +453,7 @@ private fun PermissionStatusRow(
         )
         Spacer(modifier = Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Text(title, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
             Text(
                 if (granted) "Granted & Active" else "Permission Required",
                 style = MaterialTheme.typography.labelSmall,
@@ -507,6 +509,59 @@ private fun SettingSwitchRow(
             ),
             modifier = Modifier.testTag(tag)
         )
+    }
+}
+
+
+// Voice commands ke on/off switch aur permissions
+@Composable
+private fun VoiceActionsCard() {
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("jarvis", android.content.Context.MODE_PRIVATE) }
+    val launcher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()
+    ) {}
+    HudPanelCard {
+        HudSectionHeader(
+            title = "Voice Actions",
+            subtitle = "Jarvis kya kya kar sakta hai",
+            icon = Icons.Rounded.Tune
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        TextButton(onClick = {
+            context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }) {
+            Text(
+                if (com.example.JarvisAccessibilityService.instance != null) "Accessibility: ON"
+                else "Accessibility: OFF (yahan dabakar on karein)"
+            )
+        }
+        TextButton(onClick = {
+            launcher.launch(arrayOf(
+                android.Manifest.permission.CALL_PHONE,
+                android.Manifest.permission.READ_CONTACTS
+            ))
+        }) { Text("Phone aur Contacts permission dein") }
+
+        listOf(
+            Triple("confirm", "Confirm Before Action", "Lock aur app kholne se pehle poochhe"),
+            Triple("on_call", "Calls", "Contact ko call (hamesha poochh kar)"),
+            Triple("on_lock", "Lock Phone", "Bolkar screen lock"),
+            Triple("on_apps", "Apps & Search", "App kholna, Google, YouTube"),
+            Triple("on_media", "Media & Volume", "Volume, play, pause"),
+            Triple("on_screen", "Screen Control", "Screen padhna, scroll, tap, type"),
+            Triple("on_notification", "Notifications", "Aakhri notification sunana")
+        ).forEach { (key, title, subtitle) ->
+            var on by remember { mutableStateOf(prefs.getBoolean(key, true)) }
+            SettingSwitchRow(
+                title = title,
+                subtitle = subtitle,
+                checked = on,
+                onCheckedChange = { on = it; prefs.edit().putBoolean(key, it).apply() },
+                tag = "switch_$key"
+            )
+        }
     }
 }
 
