@@ -20,7 +20,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeout
 
 private const val TAG = "GeminiAiRepo"
-private const val PRIMARY_TIMEOUT_MS = 25_000L
+private const val PRIMARY_TIMEOUT_MS = 12_000L
 private const val FALLBACK_TIMEOUT_MS = 35_000L
 
 private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
@@ -110,7 +110,7 @@ class GeminiAiRepository {
             if (!isTransientAiFailure(e)) {
                 throw e
             }
-            Log.w(TAG, "Primary model transient error; failing over to gemini-3.5-flash-lite", e)
+            Log.w(TAG, "Primary model transient error; failing over to fallback model", e)
         }
         return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback) }
     }
@@ -125,18 +125,18 @@ class GeminiAiRepository {
         val systemInstruction = buildSystemInstruction(preferences, deviceSummary)
         // Build models with matching systemInstruction for failover consistency.
         val primary = createModel(
-            modelName = "gemini-4-hydrogen",
-            level = ThinkingLevel.LOW,
-            systemInstruction = systemInstruction
-        )
-        val fallback = createModel(
             modelName = "gemini-3.5-flash-lite",
             level = ThinkingLevel.MINIMAL,
             systemInstruction = systemInstruction
         )
+        val fallback = createModel(
+            modelName = "gemini-4-hydrogen",
+            level = ThinkingLevel.LOW,
+            systemInstruction = systemInstruction
+        )
 
         val chatHistory = recentHistory
-            .takeLast(14)
+            .takeLast(6)
             .filter { it.content.isNotBlank() }
             .map { msg ->
                 val role = if (msg.role == "model") "model" else "user"
@@ -157,3 +157,4 @@ class GeminiAiRepository {
         }
     }
 }
+
