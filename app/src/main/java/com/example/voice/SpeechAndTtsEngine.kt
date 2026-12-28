@@ -213,6 +213,13 @@ class JarvisVoiceEngine(
     private fun startListeningInternal(directCommand: Boolean) {
         mainHandler.post {
             if (isReleased || isCurrentlySpeaking) return@post
+            // Har baar naya recognizer, taaki purana session error 5 na de.
+            mainHandler.removeCallbacksAndMessages(null)
+            try {
+                speechRecognizer?.destroy()
+            } catch (_: Exception) {
+            }
+            speechRecognizer = null
             val recognizer = ensureRecognizer() ?: return@post
             _partialText.value = ""
             isAwaitingDirectCommand = directCommand
@@ -232,19 +239,22 @@ class JarvisVoiceEngine(
                 putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
             }
 
-            try {
-                recognizer.cancel()
-                recognizer.startListening(intent)
-                _isListening.value = true
-            } catch (e: Exception) {
-                Log.e(TAG, "Error starting SpeechRecognizer", e)
-                _isListening.value = false
-                if (continuousWakeMode && !directCommand) {
-                    scheduleRestartListening(1500L)
-                } else {
-                    onError("Could not start microphone listening.")
+            // Mic free hone ke liye thoda ruk kar start karo.
+            mainHandler.postDelayed({
+                if (isReleased || isCurrentlySpeaking || speechRecognizer !== recognizer) return@postDelayed
+                try {
+                    recognizer.startListening(intent)
+                    _isListening.value = true
+                } catch (e: Exception) {
+                    Log.e(TAG, "Error starting SpeechRecognizer", e)
+                    _isListening.value = false
+                    if (continuousWakeMode && !directCommand) {
+                        scheduleRestartListening(1500L)
+                    } else {
+                        onError("Could not start microphone listening.")
+                    }
                 }
-            }
+            }, 300L)
         }
     }
 
