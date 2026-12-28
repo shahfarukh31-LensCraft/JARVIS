@@ -159,10 +159,11 @@ class JarvisVoiceEngine(
     }
 
     fun setContinuousWakeEnabled(enabled: Boolean) {
-        continuousWakeMode = enabled
-        if (enabled && !isCurrentlySpeaking && !isAwaitingDirectCommand) {
+        // Wake word ab offline engine (service) sunta hai, SpeechRecognizer nahi.
+        continuousWakeMode = false
+        if (continuousWakeMode && !isCurrentlySpeaking && !isAwaitingDirectCommand) {
             startListeningInternal(directCommand = false)
-        } else if (!enabled && !isAwaitingDirectCommand) {
+        } else if (!isAwaitingDirectCommand) {
             stopListening()
         }
     }
@@ -173,6 +174,7 @@ class JarvisVoiceEngine(
             isAwaitingDirectCommand = true
             // Doosre (background) engine ka mic roko, warna dono takrate hain.
             engines.filter { it !== this }.forEach { it.pauseForOtherEngine() }
+            onMicNeeded?.invoke()
             startListeningInternal(directCommand = true)
         }
     }
@@ -286,6 +288,13 @@ class JarvisVoiceEngine(
     companion object {
         // App aur background service ke engines, taaki mic ek hi use kare.
         private val engines = java.util.concurrent.CopyOnWriteArrayList<JarvisVoiceEngine>()
+
+        // Offline wake word sunne wala isse jaanta hai ki mic kab chhodna hai.
+        var onMicNeeded: (() -> Unit)? = null
+
+        fun isMicBusy(): Boolean = engines.any {
+            it.isAwaitingDirectCommand || it.isCurrentlySpeaking || it._isListening.value
+        }
     }
 
     private val recognitionListener = object : RecognitionListener {
