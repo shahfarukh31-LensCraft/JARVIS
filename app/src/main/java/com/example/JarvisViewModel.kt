@@ -275,6 +275,27 @@ class JarvisViewModel(
         }
         val langCode = if (isHindi) "hi-IN" else "en-IN"
 
+        if (JarvisAccessibilityService.instance != null) {
+            var spoke = false
+            val say: (String) -> Unit = { reply ->
+                spoke = true
+                _statusBanner.value = reply
+                voiceEngine.speak(reply, "hi-IN")
+            }
+            val handled = try {
+                JarvisCommands.handle(effectiveCommand, say)
+            } catch (e: Exception) {
+                Log.e(TAG, "Local command failed", e)
+                say("Ye command nahi chala. Permissions check kijiye")
+                true
+            }
+            if (handled) {
+                _aiStreamState.value = AiStreamState.Idle
+                if (!spoke) refreshIdleStatus()
+                return
+            }
+        }
+
         viewModelScope.launch {
             _assistantStatus.value = AssistantStatus.THINKING
             _aiStreamState.value = AiStreamState.Loading
