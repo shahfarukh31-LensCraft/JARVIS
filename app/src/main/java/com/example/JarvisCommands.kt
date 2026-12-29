@@ -38,6 +38,30 @@ object JarvisCommands {
 
     private fun run(s: JarvisAccessibilityService, raw: String, say: (String) -> Unit): Boolean {
         val t = raw.lowercase().trim()
+
+        // "Ali ko message bhejo main late hoon": draft khulta hai, Send aap dabate hain
+        val msg = Regex("^(.+?)\\s+(?:ko|को)\\s+(?:message|msg|sms|मैसेज)\\s+(?:karo|bhejo|likho|करो|भेजो|लिखो)\\s+(.+)$",
+            RegexOption.IGNORE_CASE).find(raw.trim())
+        if (msg != null && prefs(s).getBoolean("on_message", true)) {
+            val number = try {
+                s.contentResolver.query(
+                    android.provider.ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                    arrayOf(android.provider.ContactsContract.CommonDataKinds.Phone.NUMBER),
+                    android.provider.ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME + " LIKE ?",
+                    arrayOf("%${msg.groupValues[1].trim()}%"), null
+                )?.use { if (it.moveToFirst()) it.getString(0) else null }
+            } catch (e: SecurityException) {
+                null
+            }
+            if (number == null) say("Contact nahi mila ya Contacts permission nahi hai")
+            else {
+                s.startActivity(Intent(Intent.ACTION_SENDTO, android.net.Uri.fromParts("smsto", number, null))
+                    .putExtra("sms_body", msg.groupValues[2])
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                say("Message likh diya hai, Send aap dabaiye")
+            }
+            return true
+        }
         val locked = s.getSystemService(KeyguardManager::class.java).isKeyguardLocked
         val group = group(t)
         if (group != null && !prefs(s).getBoolean("on_$group", true)) {
@@ -230,4 +254,5 @@ object JarvisCommands {
         s.lock()
     }
 }
+
 
