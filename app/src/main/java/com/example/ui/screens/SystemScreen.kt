@@ -515,7 +515,7 @@ private fun SettingSwitchRow(
 
 // Voice commands ke on/off switch aur permissions
 @Composable
-private fun VoiceActionsCard() {
+fun VoiceActionsCard() {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("jarvis", android.content.Context.MODE_PRIVATE) }
     val launcher = androidx.activity.compose.rememberLauncherForActivityResult(
@@ -545,12 +545,15 @@ private fun VoiceActionsCard() {
         }) { Text("Phone aur Contacts permission dein") }
 
         listOf(
-            Triple("confirm", "Confirm Before Action", "Lock aur app kholne se pehle poochhe"),
+            Triple("on_quick", "Bina Ruke Command", "Jarvis ke saath hi command; BG service chalu rakhein"),
+            Triple("on_multi", "Multi-Command", "torch on aur volume up"),
+            Triple("on_stop", "Stop / Chup", "Bolte waqt stop ya Jarvis bolkar rokein"),
+            Triple("on_smart", "Smart Samajh (Gemini)", "Apni bhasha mein bolein, Jarvis command banaye"),
             Triple("on_call", "Calls", "Contact ko call (hamesha poochh kar)"),
             Triple("on_lock", "Lock Phone", "Bolkar screen lock"),
             Triple("on_apps", "Apps & Search", "App kholna, Google, YouTube"),
             Triple("on_media", "Media & Volume", "Volume, play, pause"),
-            Triple("on_screen", "Screen Control", "Screen padhna, scroll, tap, type"),
+            Triple("on_screen", "Screen Control", "Screen dekhna, click, scroll, type"),
             Triple("on_notification", "Notifications", "Aakhri notification sunana")
         ).forEach { (key, title, subtitle) ->
             var on by remember { mutableStateOf(prefs.getBoolean(key, true)) }
@@ -564,4 +567,5 @@ private fun VoiceActionsCard() {
         }
     }
 }
+
 
