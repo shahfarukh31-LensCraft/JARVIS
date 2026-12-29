@@ -16,6 +16,17 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import com.example.JarvisAccessibilityService
 import com.example.JarvisCommands
+import com.example.data.GeminiAiRepository
+import com.example.data.JarvisPreferences
+import com.example.modules.ModuleRegistry
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.util.Locale
 import android.os.Handler
 import android.os.Looper
@@ -78,6 +89,15 @@ class JarvisForegroundService : Service() {
     private var destroyed = false
     private var busy = false // Jarvis bol ya sun raha hai
     private var listenAfterSpeech = false
+    private var speakingAnswer = false // bolte waqt "Jarvis"/"stop" suno
+    private var waitingYesNo = false
+    private var retried = false
+    private var quick = false // "Jarvis <command>" ek saans mein
+    private val queue = ArrayDeque<String>()
+    private val replies = mutableListOf<String>()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private var job: Job? = null
+    private val quickTimeout = Runnable { askForCommand() }
     private var tts: TextToSpeech? = null
     private var commandRecognizer: SpeechRecognizer? = null
     private var languageMode = LanguageMode.AUTO
@@ -87,7 +107,7 @@ class JarvisForegroundService : Service() {
     // Mic khaali ho to suno, Jarvis bol/sun raha ho to mic chhod do.
     private val micWatcher = object : Runnable {
         override fun run() {
-            if (busy || JarvisVoiceEngine.isMicBusy()) {
+            if ((busy && !speakingAnswer) || JarvisVoiceEngine.isMicBusy()) {
                 stopWakeListening()
             } else if (speechService == null && SystemClock.elapsedRealtime() >= pausedUntil) {
                 startWakeListening()
@@ -97,20 +117,10 @@ class JarvisForegroundService : Service() {
     }
 
     private val wakeListener = object : RecognitionListener {
-        override fun onPartialResult(hypothesis: String?) = Unit
+        // Partial result se turant pakdo, poora vaakya khatam hone ka intezaar nahi
+        override fun onPartialResult(hypothesis: String?) = heardWake(hypothesis, "partial")
 
-        override fun onResult(hypothesis: String?) {
-            val text = try {
-                JSONObject(hypothesis.orEmpty()).optString("text")
-            } catch (_: Exception) {
-                ""
-            }
-            if ("jarvis" in text && speechService != null) {
-                stopWakeListening()
-                pausedUntil = SystemClock.elapsedRealtime() + 6000L
-                startBackgroundCommand()
-            }
-        }
+        override fun onResult(hypothesis: String?) = heardWake(hypothesis, "text")
 
         override fun onFinalResult(hypothesis: String?) = Unit
 
@@ -141,20 +151,63 @@ class JarvisForegroundService : Service() {
         }
     }
 
-    // App khole bina: "बोलिए सर" bolo, phir command suno
+    private fun on(key: String) = getSharedPreferences("jarvis", MODE_PRIVATE).getBoolean(key, true)
+
+    private fun heardWake(hypothesis: String?, key: String) {
+        val text = try {
+            JSONObject(hypothesis.orEmpty()).optString(key)
+        } catch (_: Exception) {
+            ""
+        }
+        if (speechService == null) return
+        val interrupt = speakingAnswer && on("on_stop")
+        if (interrupt && "stop" in text && "jarvis" !in text) {
+            tts?.stop()
+            finishCommand()
+        } else if ("jarvis" in text && (!busy || interrupt)) {
+            stopWakeListening()
+            tts?.stop()
+            finishCommand()
+            startBackgroundCommand()
+        }
+    }
+
+    // Beep aur turant suno; kuch na bolein to "बोलिए सर"
     private fun startBackgroundCommand() {
         if (JarvisAccessibilityService.instance == null) {
             handleWakeWord("")
             return
         }
         busy = true
+        if (on("on_quick")) {
+            quick = true
+            beep()
+            listenForCommand()
+            handler.postDelayed(busyTimeout, 15000L)
+            handler.postDelayed(quickTimeout, 2000L)
+        } else {
+            askForCommand()
+        }
+    }
+
+    private fun askForCommand() {
+        quick = false
+        commandRecognizer?.destroy()
+        commandRecognizer = null
         speak("बोलिए सर", listenNext = true)
+    }
+
+    private fun beep() {
+        val tone = android.media.ToneGenerator(android.media.AudioManager.STREAM_MUSIC, 80)
+        tone.startTone(android.media.ToneGenerator.TONE_PROP_BEEP, 120)
+        handler.postDelayed({ tone.release() }, 250L)
     }
 
     private fun speak(text: String, listenNext: Boolean) {
         listenAfterSpeech = listenNext
+        speakingAnswer = !listenNext
         handler.removeCallbacks(busyTimeout)
-        handler.postDelayed(busyTimeout, 15000L)
+        handler.postDelayed(busyTimeout, 15000L + text.length * 100L)
         val result = tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "jarvis_bg")
         if (result != TextToSpeech.SUCCESS) afterSpeech()
     }
@@ -172,11 +225,16 @@ class JarvisForegroundService : Service() {
             override fun onResults(results: Bundle?) {
                 val heard = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                     ?.firstOrNull().orEmpty().trim()
-                if (heard.isBlank()) finishCommand() else runCommand(heard)
+                handler.removeCallbacks(quickTimeout)
+                if (heard.isBlank()) notHeard() else onHeard(heard)
             }
-            override fun onError(error: Int) = finishCommand()
-            override fun onReadyForSpeech(params: Bundle?) = Unit
-            override fun onBeginningOfSpeech() = Unit
+            override fun onError(error: Int) {
+                Log.w(TAG, "Command listen error $error")
+                handler.removeCallbacks(quickTimeout)
+                notHeard()
+            }
+            override fun onReadyForSpeech(params: Bundle?) { if (!quick) beep() }
+            override fun onBeginningOfSpeech() { handler.removeCallbacks(quickTimeout) }
             override fun onRmsChanged(rmsdB: Float) = Unit
             override fun onBufferReceived(buffer: ByteArray?) = Unit
             override fun onEndOfSpeech() = Unit
@@ -190,32 +248,125 @@ class JarvisForegroundService : Service() {
         })
     }
 
-    private fun runCommand(command: String) {
-        var reply: String? = null
-        val handled = try {
-            JarvisCommands.handle(command) { reply = it }
-        } catch (e: Exception) {
-            Log.w(TAG, "Background command failed", e)
-            reply = "ये कमांड नहीं चला"
-            true
+    private fun notHeard() {
+        if (quick) askForCommand()
+        else if (waitingYesNo && !retried) {
+            retried = true
+            speak("सुनाई नहीं दिया, हाँ या ना?", listenNext = true)
+        } else {
+            JarvisCommands.cancelPending()
+            waitingYesNo = false
+            queue.clear()
+            speak("सुनाई नहीं दिया", listenNext = false)
         }
-        if (!handled) {
-            // Sawaal Gemini ke liye hai, tabhi app kholo
-            finishCommand()
-            handleWakeWord(command)
-            return
+    }
+
+    private fun onHeard(heard: String) {
+        quick = false
+        val command = heard.replace(Regex("^(?:hey |ok )?(?:jarvis|जार्विस)[ ,]*", RegexOption.IGNORE_CASE), "").trim()
+        if (command.isEmpty()) return askForCommand()
+        if (command.lowercase() in listOf("stop", "ruko", "chup", "bas", "रुको", "चुप", "बस")) return finishCommand()
+        if (!waitingYesNo) {
+            queue.clear()
+            replies.clear()
+            val parts = command.split(Regex("\\s+(?:aur|and|phir|fir|then|और|फिर)\\s+", RegexOption.IGNORE_CASE))
+            if (on("on_multi") && parts.size > 1 && parts.all { JarvisCommands.isCommand(it) }) queue.addAll(parts)
+            else queue.add(command)
+            runQueue()
+        } else {
+            // haan / na ka jawab
+            waitingYesNo = false
+            replies.clear()
+            var reply: String? = null
+            try {
+                JarvisCommands.handle(command) { reply = it }
+            } catch (e: Exception) {
+                Log.w(TAG, "Call failed", e)
+                reply = "कॉल नहीं लगा, Phone permission check कीजिए"
+            }
+            reply?.let { replies.add(it) }
+            runQueue()
         }
-        val answer = reply
-        if (answer == null) finishCommand()
-        else speak(answer, listenNext = answer.endsWith("Haan ya na"))
+    }
+
+    // Ek ek karke saare command chalao, app khole bina
+    private fun runQueue() {
+        handler.removeCallbacks(busyTimeout)
+        handler.postDelayed(busyTimeout, 60000L)
+        job = scope.launch {
+            var planned = false
+            while (queue.isNotEmpty()) {
+                val command = queue.removeFirst()
+                var reply: String? = null
+                var handled = false
+                try {
+                    handled = JarvisCommands.handle(command) { reply = it }
+                    if (!handled) {
+                        val prefs = JarvisPreferences(languageMode = languageMode.name)
+                        val module = ModuleRegistry().routeCommand(
+                            context = this@JarvisForegroundService,
+                            rawCommand = command,
+                            preferredName = prefs.preferredName,
+                            languageMode = languageMode,
+                            enabledModuleIds = prefs.enabledModules.toSet()
+                        )
+                        if (module != null && module.handled) reply = module.responseText
+                        else {
+                            val answer = askGemini(command, prefs, !planned && on("on_smart"))
+                            val steps = answer.lines().map { it.trim() }
+                                .filter { it.startsWith("CMD:") }.map { it.removePrefix("CMD:").trim() }
+                                .filter { SAFE_COMMAND.matches(it.lowercase()) }.take(5)
+                            if (!planned && steps.isNotEmpty()) {
+                                planned = true
+                                steps.asReversed().forEach { queue.addFirst(it) }
+                            } else reply = answer
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "Command failed: $command", e)
+                    reply = "ये काम नहीं हो पाया"
+                }
+                val answer = reply
+                if (answer != null && answer.endsWith("Haan ya na")) {
+                    waitingYesNo = true
+                    retried = false
+                    speak(answer, listenNext = true)
+                    return@launch
+                }
+                answer?.let { replies.add(it) }
+                if (queue.isNotEmpty()) delay(1200L)
+            }
+            if (replies.isEmpty()) finishCommand()
+            else speak(replies.joinToString(". "), listenNext = false)
+        }
+    }
+
+    private suspend fun askGemini(command: String, prefs: JarvisPreferences, plan: Boolean): String {
+        val prompt = if (!plan) command else """
+            User ne phone se kaha: "$command"
+            Agar matlab phone par kaam karwana hai, to sirf in commands mein se line by line likho, har line "CMD: " se shuru:
+            open <app name>, call <contact name>, lock phone, volume up, volume down, play, pause, next song,
+            home, back, youtube pe <query>, google <query>, torch on, torch off
+            Warna normal chhota jawab do.
+        """.trimIndent()
+        return GeminiAiRepository().streamReply(prompt, emptyList(), prefs, "Android phone") {}
     }
 
     private fun finishCommand() {
         handler.removeCallbacks(busyTimeout)
+        handler.removeCallbacks(quickTimeout)
+        job?.cancel()
+        if (waitingYesNo) JarvisCommands.cancelPending()
         commandRecognizer?.destroy()
         commandRecognizer = null
+        queue.clear()
         busy = false
-        pausedUntil = SystemClock.elapsedRealtime() + 1000L
+        quick = false
+        waitingYesNo = false
+        speakingAnswer = false
+        pausedUntil = SystemClock.elapsedRealtime() + 500L
     }
 
     private fun loadModel() {
@@ -238,7 +389,7 @@ class JarvisForegroundService : Service() {
     private fun startWakeListening() {
         val loaded = model ?: return
         try {
-            val recognizer = Recognizer(loaded, 16000f, "[\"jarvis\", \"hey jarvis\", \"[unk]\"]")
+            val recognizer = Recognizer(loaded, 16000f, "[\"jarvis\", \"hey jarvis\", \"stop\", \"[unk]\"]")
             speechService = SpeechService(recognizer, 16000f).also { it.startListening(wakeListener) }
         } catch (e: Exception) {
             Log.e(TAG, "Could not start wake word", e)
@@ -382,6 +533,7 @@ class JarvisForegroundService : Service() {
         stopWakeListening()
         finishCommand()
         tts?.shutdown()
+        scope.cancel()
         tts = null
         model?.close()
         model = null
@@ -391,6 +543,9 @@ class JarvisForegroundService : Service() {
     }
 
     companion object {
+        // Gemini ke banaye command mein se sirf yahi chalenge
+        private val SAFE_COMMAND = Regex("(?:open|call|google|youtube pe) .+|lock phone|volume up|volume down|" +
+            "play|pause|next song|home|back|torch on|torch off")
         const val ACTION_START = "com.example.action.START_JARVIS"
         const val ACTION_STOP = "com.example.action.STOP_JARVIS"
         const val EXTRA_LANGUAGE_MODE = "extra_language_mode"
