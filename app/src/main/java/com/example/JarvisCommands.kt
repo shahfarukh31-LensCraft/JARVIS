@@ -10,8 +10,10 @@ import android.provider.ContactsContract.CommonDataKinds.Phone
 
 object JarvisCommands {
     private var pendingNumber: String? = null
-    private var pendingAction: String? = null
-    private val yes = listOf("haan", "ha", "han", "haa", "yes", "हाँ", "हां")
+
+    fun cancelPending() { pendingNumber = null }
+    private val yes = listOf("haan", "ha", "han", "haa", "yes", "haan ji", "han ji", "ha ji", "ji haan",
+        "हाँ", "हां", "हा", "हाँ जी", "हां जी", "जी हाँ", "जी हां")
 
     fun handle(raw: String, say: (String) -> Unit): Boolean {
         val s = JarvisAccessibilityService.instance
@@ -19,17 +21,10 @@ object JarvisCommands {
         val t = raw.lowercase().trim()
         val locked = s.getSystemService(KeyguardManager::class.java).isKeyguardLocked
 
-        var confirmed = false
-        pendingAction?.let { action ->
-            pendingAction = null
-            if (t.trimEnd('.', '!', '।') !in yes) { say("Cancel kar diya"); return true }
-            confirmed = true
-            return run(s, action, say, confirmed)
-        }
-
         pendingNumber?.let { num ->
             pendingNumber = null
             if (t.trimEnd('.', '!', '।') in yes) {
+                say("Call laga raha hoon")
                 s.startActivity(Intent(Intent.ACTION_CALL, Uri.fromParts("tel", num, null))
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 return true
@@ -38,20 +33,13 @@ object JarvisCommands {
             return true
         }
 
-        return run(s, raw, say, confirmed)
+        return run(s, raw, say)
     }
 
-    private fun run(s: JarvisAccessibilityService, raw: String, say: (String) -> Unit, confirmed: Boolean): Boolean {
+    private fun run(s: JarvisAccessibilityService, raw: String, say: (String) -> Unit): Boolean {
         val t = raw.lowercase().trim()
         val locked = s.getSystemService(KeyguardManager::class.java).isKeyguardLocked
         val group = group(t)
-        if (!confirmed && (group == "lock" || group == "apps") && prefs(s).getBoolean("confirm", true)) {
-            if (prefs(s).getBoolean("on_$group", true)) {
-                pendingAction = raw
-                say("Kar doon? Haan ya na")
-                return true
-            }
-        }
         if (group != null && !prefs(s).getBoolean("on_$group", true)) {
             say("Ye feature System tab mein band hai")
             return true
@@ -63,13 +51,13 @@ object JarvisCommands {
 
         when {
             callName(t) != null -> call(s, callName(t)!!, say)
-            "screen" in t && ("padho" in t || "kya" in t) ->
-                say(s.readScreen().ifBlank { "Kuch padhne layak nahi mila" })
+            wantsReading(t) -> say(s.readScreen().ifBlank { "Kuch padhne layak nahi mila" })
+            asksScreen(t) -> say(if (s.readScreen().isBlank()) "सर, अभी कुछ दिख नहीं रहा" else "हाँ सर, मुझे दिख रहा है")
             "notification" in t -> say(JarvisNotifications.instance?.latest()
                 ?.ifBlank { "Koi notification nahi" } ?: "Notification access dijiye")
             t == "scroll down" || t == "neeche" -> if (!s.scroll(true)) say("Scroll nahi hua")
             t == "scroll up" || t == "upar" -> if (!s.scroll(false)) say("Scroll nahi hua")
-            t.startsWith("tap ") -> if (!s.tap(t.removePrefix("tap "))) say("Button nahi mila")
+            tapTarget(t) != null -> if (!s.tap(tapTarget(t)!!)) say("Button nahi mila")
             t.startsWith("type ") -> if (!s.type(raw.trim().drop(5))) say("Pehle text box chuniye")
             "good night" in t -> goodNight(s, say)
             t.startsWith("yaad rakho ") -> {
@@ -144,6 +132,28 @@ object JarvisCommands {
     }
 
     // System tab ke switches ke liye: command kis feature ka hai
+    private fun wantsReading(t: String) = listOf("padh ke", "padhkar", "padh kar", "screen padho",
+        "read screen", "पढ़").any { it in t }
+
+    private fun asksScreen(t: String) = ("screen" in t || "स्क्रीन" in t) &&
+        listOf("kya", "dikh", "see", "what", "क्या", "दिख").any { it in t }
+
+    // "tap X", "click on X", "X pe click karo"
+    private fun tapTarget(t: String): String? {
+        val c = t.trimEnd('.', '?', '!', '।').trim()
+        val first = Regex("^(?:tap|click)(?:\\s+(?:on|karo))?\\s+(.+)$").find(c)
+        val last = Regex("^(.+?)\\s+(?:pe|par|per|पे|पर)\\s+(?:click|tap|क्लिक|टैप)" +
+            "(?:\\s+(?:karo|kro|kar do|kar|करो|कर दो|करें))?$").find(c)
+        return (first ?: last)?.groupValues?.get(1)?.trim()
+    }
+
+    // Ek saath kai command: kya ye tukda phone ka command hai?
+    fun isCommand(t: String): Boolean {
+        val c = t.lowercase().trim()
+        return group(c) != null || listOf("torch", "flashlight", "टॉर्च", "battery", "बैटरी", "time",
+            "wifi", "wi-fi", "bluetooth", "good night").any { it in c }
+    }
+
     private fun group(t: String): String? {
         val c = t.trimEnd('.', '?', '!', '।').trim()
         fun has(vararg words: String) = words.any { it in c }
@@ -151,7 +161,7 @@ object JarvisCommands {
             callName(c) != null -> "call"
             c == "lock" || has("phone lock", "lock phone", "lock the phone", "फोन लॉक", "फ़ोन लॉक") -> "lock"
             "notification" in c -> "notification"
-            ("screen" in c && has("padho", "kya")) || has("scroll ") || c.startsWith("tap ") ||
+            wantsReading(c) || asksScreen(c) || has("scroll ") || tapTarget(c) != null ||
                 c.startsWith("type ") || c in listOf("neeche", "upar", "back", "peeche", "पीछे", "home", "होम") -> "screen"
             has("volume", "आवाज़", "आवाज ", "next song", "gaana", "गाना") || c == "play" || c == "pause" -> "media"
             c.startsWith("open ") || c.startsWith("kholo ") || c.endsWith(" kholo") || c.endsWith(" खोलो") ||
@@ -220,3 +230,4 @@ object JarvisCommands {
         s.lock()
     }
 }
+
