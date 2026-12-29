@@ -160,6 +160,8 @@ class JarvisForegroundService : Service() {
             ""
         }
         if (speechService == null) return
+        // "Bina Ruke" off: sirf poora, saaf "Jarvis" maano (galat jaagna kam)
+        if (!speakingAnswer && !on("on_quick") && (key == "partial" || !clearWake(hypothesis))) return
         val interrupt = speakingAnswer && on("on_stop")
         if (interrupt && "stop" in text && "jarvis" !in text) {
             tts?.stop()
@@ -170,6 +172,15 @@ class JarvisForegroundService : Service() {
             finishCommand()
             startBackgroundCommand()
         }
+    }
+
+    private fun clearWake(hypothesis: String?): Boolean = try {
+        val json = JSONObject(hypothesis.orEmpty())
+        val words = json.optJSONArray("result")
+        json.optString("text") in listOf("jarvis", "hey jarvis") && words != null &&
+            (0 until words.length()).all { words.getJSONObject(it).optDouble("conf") >= 0.9 }
+    } catch (_: Exception) {
+        false
     }
 
     // Beep aur turant suno; kuch na bolein to "बोलिए सर"
@@ -194,7 +205,11 @@ class JarvisForegroundService : Service() {
         quick = false
         commandRecognizer?.destroy()
         commandRecognizer = null
-        speak("बोलिए सर", listenNext = true)
+        // Kuch bolna nahi, sirf beep aur suno
+        speakingAnswer = false
+        handler.removeCallbacks(busyTimeout)
+        handler.postDelayed(busyTimeout, 15000L)
+        listenForCommand()
     }
 
     private fun beep() {
@@ -257,7 +272,7 @@ class JarvisForegroundService : Service() {
             JarvisCommands.cancelPending()
             waitingYesNo = false
             queue.clear()
-            speak("सुनाई नहीं दिया", listenNext = false)
+            finishCommand() // chup-chaap band
         }
     }
 
@@ -366,7 +381,7 @@ class JarvisForegroundService : Service() {
         quick = false
         waitingYesNo = false
         speakingAnswer = false
-        pausedUntil = SystemClock.elapsedRealtime() + 500L
+        pausedUntil = SystemClock.elapsedRealtime() + 1500L
     }
 
     private fun loadModel() {
@@ -390,6 +405,7 @@ class JarvisForegroundService : Service() {
         val loaded = model ?: return
         try {
             val recognizer = Recognizer(loaded, 16000f, "[\"jarvis\", \"hey jarvis\", \"stop\", \"[unk]\"]")
+            recognizer.setWords(true)
             speechService = SpeechService(recognizer, 16000f).also { it.startListening(wakeListener) }
         } catch (e: Exception) {
             Log.e(TAG, "Could not start wake word", e)
