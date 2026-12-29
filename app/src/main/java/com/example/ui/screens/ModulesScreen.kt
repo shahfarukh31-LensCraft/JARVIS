@@ -80,6 +80,14 @@ fun ModulesScreen(
                 icon = Icons.Rounded.Extension
             )
 
+            // Wahi switches jo System tab mein hain (ek hi setting)
+            VoiceActionsCard()
+            listOf("screen pe kya dikh raha hai", "volume up", "open youtube").forEach { sample ->
+                androidx.compose.material3.OutlinedButton(onClick = { onRunSampleCommand(sample) }) {
+                    Text("Test: $sample")
+                }
+            }
+
             modules.forEach { module ->
                 val isEnabled = enabledModuleIds.contains(module.id)
                 val icon = when (module.id) {
@@ -114,6 +122,7 @@ fun ModulesScreen(
                             ) {
                                 Text(
                                     text = module.name,
+                                    modifier = Modifier.weight(1f, fill = false),
                                     style = MaterialTheme.typography.titleMedium,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
