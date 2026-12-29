@@ -91,6 +91,16 @@ class JarvisForegroundService : Service() {
     private var listenAfterSpeech = false
     private var speakingAnswer = false // bolte waqt "Jarvis"/"stop" suno
     private var waitingYesNo = false
+    private var chatting = false // jawab ke baad agla sawaal suno
+    private val history = ArrayDeque<String>()
+    private var lastChat = 0L
+    private val batteryReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: android.content.Context?, intent: Intent?) {
+            if (busy || !on("on_battery")) return
+            busy = true
+            speak("सर, बैटरी कम है, चार्ज कर लीजिए", listenNext = false)
+        }
+    }
     private var retried = false
     private var quick = false // "Jarvis <command>" ek saans mein
     private val queue = ArrayDeque<String>()
@@ -139,6 +149,7 @@ class JarvisForegroundService : Service() {
         super.onCreate()
         createNotificationChannel()
         JarvisVoiceEngine.onMicNeeded = { stopWakeListening() }
+        registerReceiver(batteryReceiver, android.content.IntentFilter(Intent.ACTION_BATTERY_LOW))
         tts = TextToSpeech(this) { status ->
             if (status == TextToSpeech.SUCCESS) tts?.language = Locale.forLanguageTag("hi-IN")
         }.apply {
@@ -220,7 +231,7 @@ class JarvisForegroundService : Service() {
 
     private fun speak(text: String, listenNext: Boolean) {
         listenAfterSpeech = listenNext
-        speakingAnswer = !listenNext
+        speakingAnswer = !listenNext || chatting
         handler.removeCallbacks(busyTimeout)
         handler.postDelayed(busyTimeout, 15000L + text.length * 100L)
         val result = tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "jarvis_bg")
@@ -229,7 +240,11 @@ class JarvisForegroundService : Service() {
 
     private fun afterSpeech() {
         if (!busy || destroyed) return
-        if (listenAfterSpeech) listenForCommand() else finishCommand()
+        if (listenAfterSpeech) {
+            speakingAnswer = false
+            stopWakeListening()
+            listenForCommand()
+        } else finishCommand()
     }
 
     private fun listenForCommand() {
@@ -264,7 +279,8 @@ class JarvisForegroundService : Service() {
     }
 
     private fun notHeard() {
-        if (quick) askForCommand()
+        if (chatting) finishCommand()
+        else if (quick) askForCommand()
         else if (waitingYesNo && !retried) {
             retried = true
             speak("सुनाई नहीं दिया, हाँ या ना?", listenNext = true)
@@ -278,9 +294,10 @@ class JarvisForegroundService : Service() {
 
     private fun onHeard(heard: String) {
         quick = false
+        chatting = false
         val command = heard.replace(Regex("^(?:hey |ok )?(?:jarvis|जार्विस)[ ,]*", RegexOption.IGNORE_CASE), "").trim()
         if (command.isEmpty()) return askForCommand()
-        if (command.lowercase() in listOf("stop", "ruko", "chup", "bas", "रुको", "चुप", "बस")) return finishCommand()
+        if (command.lowercase() in listOf("stop", "ruko", "chup", "bas", "bas karo", "बस करो", "रुको", "चुप", "बस")) return finishCommand()
         if (!waitingYesNo) {
             queue.clear()
             replies.clear()
@@ -310,6 +327,7 @@ class JarvisForegroundService : Service() {
         handler.postDelayed(busyTimeout, 60000L)
         job = scope.launch {
             var planned = false
+            var talked = false
             while (queue.isNotEmpty()) {
                 val command = queue.removeFirst()
                 var reply: String? = null
@@ -334,7 +352,11 @@ class JarvisForegroundService : Service() {
                             if (!planned && steps.isNotEmpty()) {
                                 planned = true
                                 steps.asReversed().forEach { queue.addFirst(it) }
-                            } else reply = answer
+                            } else {
+                                reply = answer
+                                talked = true
+                                remember("User: $command\nJarvis: $answer")
+                            }
                         }
                     }
                 } catch (e: CancellationException) {
@@ -354,22 +376,41 @@ class JarvisForegroundService : Service() {
                 if (queue.isNotEmpty()) delay(1200L)
             }
             if (replies.isEmpty()) finishCommand()
-            else speak(replies.joinToString(". "), listenNext = false)
+            else {
+                chatting = talked && on("on_chat")
+                speak(replies.joinToString(". "), listenNext = chatting)
+            }
         }
     }
 
     private suspend fun askGemini(command: String, prefs: JarvisPreferences, plan: Boolean): String {
-        val prompt = if (!plan) command else """
+        val question = if (!plan) command else """
             User ne phone se kaha: "$command"
             Agar matlab phone par kaam karwana hai, to sirf in commands mein se line by line likho, har line "CMD: " se shuru:
             open <app name>, call <contact name>, lock phone, volume up, volume down, play, pause, next song,
             home, back, youtube pe <query>, google <query>, torch on, torch off
             Warna normal chhota jawab do.
         """.trimIndent()
+        // Pichhli baatein (10 minute tak) aur "yaad rakho" wala note saath bhejo
+        if (SystemClock.elapsedRealtime() - lastChat > 600_000L) history.clear()
+        val note = getSharedPreferences("jarvis", MODE_PRIVATE).getString("note", null)
+        val prompt = buildString {
+            append("Insaan ki tarah chhoti baatcheet karo; zaroorat ho to ek salah do.\n")
+            if (note != null) append("User ne yaad rakhne ko kaha: $note\n")
+            if (history.isNotEmpty()) append("Pichhli baat:\n${history.joinToString("\n")}\n")
+            append(question)
+        }
         return GeminiAiRepository().streamReply(prompt, emptyList(), prefs, "Android phone") {}
     }
 
+    private fun remember(turn: String) {
+        history.addLast(turn)
+        while (history.size > 6) history.removeFirst()
+        lastChat = SystemClock.elapsedRealtime()
+    }
+
     private fun finishCommand() {
+        chatting = false
         handler.removeCallbacks(busyTimeout)
         handler.removeCallbacks(quickTimeout)
         job?.cancel()
@@ -548,6 +589,7 @@ class JarvisForegroundService : Service() {
         handler.removeCallbacks(micWatcher)
         stopWakeListening()
         finishCommand()
+        unregisterReceiver(batteryReceiver)
         tts?.shutdown()
         scope.cancel()
         tts = null
