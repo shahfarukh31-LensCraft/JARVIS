@@ -175,7 +175,7 @@ object JarvisCommands {
     fun isCommand(t: String): Boolean {
         val c = t.lowercase().trim()
         return group(c) != null || listOf("torch", "flashlight", "टॉर्च", "battery", "बैटरी", "time",
-            "wifi", "wi-fi", "bluetooth", "good night").any { it in c }
+            "wifi", "wi-fi", "bluetooth", "good night", " jana", "जाना", "रास्ता", "rasta", "search karo").any { it in c }
     }
 
     private fun group(t: String): String? {
@@ -254,5 +254,6 @@ object JarvisCommands {
         s.lock()
     }
 }
+
 
 
