@@ -375,9 +375,19 @@ class JarvisForegroundService : Service() {
                 answer?.let { replies.add(it) }
                 if (queue.isNotEmpty()) delay(1200L)
             }
-            if (replies.isEmpty()) finishCommand()
-            else {
-                chatting = talked && on("on_chat")
+            val follow = on("on_follow")
+            if (replies.isEmpty()) {
+                if (follow) {
+                    // Dobara "Jarvis" bole bina agla command
+                    chatting = true
+                    speakingAnswer = false
+                    handler.removeCallbacks(busyTimeout)
+                    handler.postDelayed(busyTimeout, 15000L)
+                    stopWakeListening()
+                    listenForCommand()
+                } else finishCommand()
+            } else {
+                chatting = follow || (talked && on("on_chat"))
                 speak(replies.joinToString(". "), listenNext = chatting)
             }
         }
@@ -630,4 +640,5 @@ class JarvisForegroundService : Service() {
         }
     }
 }
+
 
