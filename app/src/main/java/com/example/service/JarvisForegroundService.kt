@@ -84,7 +84,7 @@ class JarvisForegroundService : Service() {
 
     private var model: Model? = null
     private var modelLoading = false
-    private var speechService: SpeechService? = null
+    private var speechService: com.example.voice.ClapSpeechService? = null
     private var pausedUntil = 0L
     private var destroyed = false
     private var busy = false // Jarvis bol ya sun raha hai
@@ -206,7 +206,7 @@ class JarvisForegroundService : Service() {
             beep()
             listenForCommand()
             handler.postDelayed(busyTimeout, 15000L)
-            handler.postDelayed(quickTimeout, 2000L)
+            handler.postDelayed(quickTimeout, 6000L)
         } else {
             askForCommand()
         }
@@ -375,7 +375,8 @@ class JarvisForegroundService : Service() {
                 answer?.let { replies.add(it) }
                 if (queue.isNotEmpty()) delay(1200L)
             }
-            val follow = on("on_follow")
+            val follow = on("on_follow") &&
+                !(getSystemService(AUDIO_SERVICE) as android.media.AudioManager).isMusicActive
             if (replies.isEmpty()) {
                 if (follow) {
                     // Dobara "Jarvis" bole bina agla command
@@ -457,7 +458,13 @@ class JarvisForegroundService : Service() {
         try {
             val recognizer = Recognizer(loaded, 16000f, "[\"jarvis\", \"hey jarvis\", \"stop\", \"[unk]\"]")
             recognizer.setWords(true)
-            speechService = SpeechService(recognizer, 16000f).also { it.startListening(wakeListener) }
+            speechService = com.example.voice.ClapSpeechService(recognizer) {
+                val playing = (getSystemService(AUDIO_SERVICE) as android.media.AudioManager).isMusicActive
+                if (on("on_clap") && !busy && !playing) {
+                    stopWakeListening()
+                    startBackgroundCommand()
+                }
+            }.also { it.startListening(wakeListener) }
         } catch (e: Exception) {
             Log.e(TAG, "Could not start wake word", e)
             pausedUntil = SystemClock.elapsedRealtime() + 3000L
@@ -640,5 +647,6 @@ class JarvisForegroundService : Service() {
         }
     }
 }
+
 
 
