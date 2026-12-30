@@ -22,7 +22,8 @@ val DEFAULT_ENABLED_MODULES = listOf(
     "device_settings",
     "bilingual_voice",
     "system_diagnostics",
-    "navigation"
+    "navigation",
+    "extras"
 )
 
 @Keep
