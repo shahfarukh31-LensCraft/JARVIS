@@ -21,7 +21,8 @@ val DEFAULT_ENABLED_MODULES = listOf(
     "app_launcher",
     "device_settings",
     "bilingual_voice",
-    "system_diagnostics"
+    "system_diagnostics",
+    "navigation"
 )
 
 @Keep
@@ -79,3 +80,4 @@ sealed interface DataUiState<out T> {
     data class Success<T>(val data: T) : DataUiState<T>
     data class Error(val message: String) : DataUiState<Nothing>
 }
+
