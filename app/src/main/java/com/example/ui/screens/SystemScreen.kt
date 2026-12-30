@@ -550,6 +550,8 @@ fun VoiceActionsCard() {
             Triple("on_stop", "Stop / Chup", "Bolte waqt stop ya Jarvis bolkar rokein"),
             Triple("on_smart", "Smart Samajh (Gemini)", "Apni bhasha mein bolein, Jarvis command banaye"),
             Triple("on_chat", "Lagataar Baatcheet", "Jawab ke baad aage poochhein; bas se band"),
+            Triple("on_follow", "Bina Jarvis Dobara Bole", "Command ke baad bhi sunta rahe; bas se band"),
+            Triple("on_map", "Maps & Search", "Mujhe Pali jana hai"),
             Triple("on_message", "Messages", "SMS likh kar de, Send aap dabayein"),
             Triple("on_battery", "Battery Alert", "Battery kam hone par bataye"),
             Triple("on_call", "Calls", "Contact ko call (hamesha poochh kar)"),
@@ -570,5 +572,6 @@ fun VoiceActionsCard() {
         }
     }
 }
+
 
 
