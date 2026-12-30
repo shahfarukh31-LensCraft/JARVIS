@@ -32,12 +32,14 @@ class ModuleRegistry {
     val deviceSettingsModule = DeviceSettingsModule()
     val bilingualVoiceModule = BilingualVoiceModule()
     val systemDiagnosticsModule = SystemDiagnosticsModule()
+    val navigationModule = NavigationModule()
 
     val allModules: List<JarvisModule> = listOf(
         appLauncherModule,
         deviceSettingsModule,
         bilingualVoiceModule,
-        systemDiagnosticsModule
+        systemDiagnosticsModule,
+        navigationModule
     )
 
     suspend fun routeCommand(
